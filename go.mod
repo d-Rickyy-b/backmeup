@@ -1,12 +1,12 @@
 module github.com/d-Rickyy-b/backmeup
 
-go 1.24
+go 1.25
 
 require (
 	github.com/akamensky/argparse v1.4.0
 	github.com/bmatcuk/doublestar/v4 v4.6.1
 	github.com/cheggaaa/pb/v3 v3.1.5
-	github.com/klauspost/compress v1.18.7
+	github.com/klauspost/compress v1.20.2
 	gopkg.in/yaml.v2 v2.4.0
 )
 
