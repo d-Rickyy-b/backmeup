@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"io/fs"
@@ -135,7 +136,7 @@ func validatePath(path string, mustBeDir bool) bool {
 }
 
 // writeBackup writes the files defined by the config into the defined archive format
-func writeBackup(filesToBackup []archiver.BackupFileMetadata, unit config.Unit, dryRun bool) {
+func writeBackup(filesToBackup []archiver.BackupFileMetadata, unit config.Unit, dryRun bool) error {
 	now := time.Now()
 	timeStamp := now.Format("2006-01-02_15-04")
 	backupBasePath := unit.Destination
@@ -193,19 +194,22 @@ func writeBackup(filesToBackup []archiver.BackupFileMetadata, unit config.Unit, 
 		log.Printf("[dry-run] Archive contains the following files:\n%s\n", strings.Join(fileList, "\n"))
 		log.Println("[dry-run] Exiting now")
 
-		return
+		return nil
 	}
-	archiver.WriteArchive(backupArchivePath, filesToBackup, unit)
+	if err := archiver.WriteArchive(backupArchivePath, filesToBackup, unit); err != nil {
+		return fmt.Errorf("could not complete archive %q: %w", backupArchivePath, err)
+	}
 	log.Printf("Archive created successfully at '%s'", backupArchivePath)
+	return nil
 }
 
 // backupUnit runs the backup for a given unit defined in the given config.yml
-func backupUnit(unit config.Unit, dryRun bool) {
+func backupUnit(unit config.Unit, dryRun bool) error {
 	// Start backup for a single unit. Each backup creates a single archive file
 	if !unit.Enabled {
 		log.Printf("Skipping backup for unit '%s' because it's disabled.\n", unit.Name)
 
-		return
+		return nil
 	}
 
 	log.Printf("Creating backup for unit '%s'\n", unit.Name)
@@ -243,10 +247,10 @@ func backupUnit(unit config.Unit, dryRun bool) {
 	if len(filesToBackup) == 0 {
 		log.Printf("No files found for sources in unit '%s'. Creating no backup!", unit.Name)
 
-		return
+		return nil
 	}
 
-	writeBackup(filesToBackup, unit, dryRun)
+	return writeBackup(filesToBackup, unit, dryRun)
 }
 
 // isUnitInList checks if the name of a unit is in a given string slice
@@ -261,7 +265,8 @@ func isUnitInList(unit config.Unit, unitNames []string) bool {
 }
 
 // runBackup runs all the enabled backups defined in the given config.yml file
-func runBackup(config config.Config, unitNames []string, dryRun bool) {
+func runBackup(config config.Config, unitNames []string, dryRun bool) error {
+	var failures []error
 	unitCounter := 0
 	onlySpecifiedUnits := len(unitNames) > 0
 
@@ -282,12 +287,15 @@ func runBackup(config config.Config, unitNames []string, dryRun bool) {
 			unitCounter++
 		}
 
-		backupUnit(unit, dryRun)
+		if err := backupUnit(unit, dryRun); err != nil {
+			failures = append(failures, fmt.Errorf("unit %q: %w", unit.Name, err))
+		}
 	}
 
 	if onlySpecifiedUnits && unitCounter == 0 {
 		log.Printf("No units found with the provided names!")
 	}
+	return errors.Join(failures...)
 }
 
 // testExclusion tests if a given path is excluded by the exclusion patterns given in the config file
@@ -372,5 +380,8 @@ func main() {
 	}
 
 	log.Println("Starting backup...")
-	runBackup(conf, *unitNames, *dryRun)
+	if err := runBackup(conf, *unitNames, *dryRun); err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
 }

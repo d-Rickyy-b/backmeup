@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 ### Changed
 ### Fixed
+- Report an incomplete backup and exit with a nonzero status when a listed source file disappears. Other readable files are still archived.
 ### Docs
 
 ## [1.1.1] - 2024-09-10
