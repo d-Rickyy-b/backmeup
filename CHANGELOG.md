@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 ### Fixed
 - Report an incomplete backup and exit with a nonzero status when a listed source file disappears. Other readable files are still archived.
+- Fix corrupted archive paths with `use_absolute_paths: false`. Entries are now always relative (no leading `/`) and use forward slashes.
+- Store dangling symlinks in tar archives when `follow_symlinks` is `false` instead of failing.
 ### Docs
 
 ## [1.1.1] - 2024-09-10

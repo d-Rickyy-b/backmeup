@@ -8,7 +8,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/cheggaaa/pb/v3"
 	"github.com/d-Rickyy-b/backmeup/internal/config"
@@ -23,18 +22,29 @@ type BackupFileMetadata struct {
 
 var currentUnitConfig config.Unit
 
-func getPathInArchive(filePath string, backupBasePath string) string {
-	// Remove the base Path from the file Path within the archiver, if option is set
-	pathInArchive := filePath
-
-	if !currentUnitConfig.UseAbsolutePaths {
-		parentBasePath := filepath.Dir(backupBasePath)
-		pathInArchive = strings.ReplaceAll(filePath, parentBasePath, "")
-
-		pathInArchive = strings.TrimPrefix(pathInArchive, "\\")
+// getPathInArchive returns the name under which a file is stored in the archive.
+// Unless absolute paths are enabled, the name is relative to the parent directory of the backup source.
+func getPathInArchive(filePath string, backupBasePath string) (string, error) {
+	if currentUnitConfig.UseAbsolutePaths {
+		return filePath, nil
 	}
 
-	return pathInArchive
+	// Resolve both paths first, so that sources such as "." or ".." don't lead to ".." in the archive
+	absFilePath, err := filepath.Abs(filePath)
+	if err != nil {
+		return "", err
+	}
+	absBasePath, err := filepath.Abs(backupBasePath)
+	if err != nil {
+		return "", err
+	}
+
+	relPath, err := filepath.Rel(filepath.Dir(absBasePath), absFilePath)
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.ToSlash(relPath), nil
 }
 
 func WriteArchive(backupArchivePath string, filesToBackup []BackupFileMetadata, unit config.Unit) error {
@@ -68,7 +78,11 @@ func addFiles(files []BackupFileMetadata, add func(string, string) error) error 
 
 	var failures []error
 	for _, file := range files {
-		if err := add(file.Path, getPathInArchive(file.Path, file.BackupBasePath)); err != nil {
+		pathInArchive, err := getPathInArchive(file.Path, file.BackupBasePath)
+		if err == nil {
+			err = add(file.Path, pathInArchive)
+		}
+		if err != nil {
 			failures = append(failures, fmt.Errorf("adding %q: %w", file.Path, err))
 		}
 		bar.Increment()
@@ -115,11 +129,16 @@ func addFileToTar(tw *tar.Writer, path string, pathInArchive string) error {
 		}
 	}
 
-	file, err := os.Open(path)
-	if err != nil {
-		return err
+	// Only regular files have content to copy. Opening a symlink would follow it and fail for dangling links.
+	var file *os.File
+	if stat.Mode().IsRegular() {
+		var openErr error
+		file, openErr = os.Open(path)
+		if openErr != nil {
+			return openErr
+		}
+		defer file.Close()
 	}
-	defer file.Close()
 
 	// now lets create the header as needed for this file within the tarball
 	header, err := tar.FileInfoHeader(stat, filepath.ToSlash(linkTarget))
@@ -133,8 +152,7 @@ func addFileToTar(tw *tar.Writer, path string, pathInArchive string) error {
 		return err
 	}
 
-	// Check for regular files
-	if stat.Mode().IsRegular() {
+	if file != nil {
 		// copy the file data to the tarball
 		_, err := io.Copy(tw, file)
 		if err != nil {
