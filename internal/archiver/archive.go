@@ -37,76 +37,43 @@ func getPathInArchive(filePath string, backupBasePath string) string {
 	return pathInArchive
 }
 
-func WriteArchive(backupArchivePath string, filesToBackup []BackupFileMetadata, unit config.Unit) {
-	// Store the current config for other methods to access config parameters
+func WriteArchive(backupArchivePath string, filesToBackup []BackupFileMetadata, unit config.Unit) error {
 	currentUnitConfig = unit
-	archiveFile, err := os.Create(backupArchivePath)
+	f, err := os.Create(backupArchivePath)
 	if err != nil {
-		log.Fatalln(err)
+		return err
 	}
-	defer archiveFile.Close()
-
 	switch unit.ArchiveType {
 	case "tar.gz":
-		writeTar(archiveFile, filesToBackup)
+		gw := gzip.NewWriter(f)
+		tw := tar.NewWriter(gw)
+		err = addFiles(filesToBackup, func(path, name string) error { return addFileToTar(tw, path, name) })
+		err = errors.Join(err, tw.Close(), gw.Close())
 	case "zip":
-		writeZip(archiveFile, filesToBackup)
+		zw := zip.NewWriter(f)
+		err = addFiles(filesToBackup, func(path, name string) error { return addFileToZip(zw, path, name) })
+		err = errors.Join(err, zw.Close())
 	default:
-		log.Panicf("Can't handle archiver type '%s'", unit.ArchiveType)
+		err = fmt.Errorf("can't handle archiver type %q", unit.ArchiveType)
 	}
+	return errors.Join(err, f.Close())
 }
 
-func writeTar(archiveFile *os.File, filesToBackup []BackupFileMetadata) {
-	// set up the gzip and tar writer
-	gw := gzip.NewWriter(archiveFile)
-	defer gw.Close()
-
-	tw := tar.NewWriter(gw)
-	defer tw.Close()
-
-	// Init progress bar
-	bar := pb.New(len(filesToBackup))
+// Keep backing up readable files, but do not report an incomplete archive as successful.
+func addFiles(files []BackupFileMetadata, add func(string, string) error) error {
+	bar := pb.New(len(files))
 	bar.SetMaxWidth(100)
 	bar.Start()
+	defer bar.Finish()
 
-	for i := range filesToBackup {
-		fileMetadata := filesToBackup[i]
-		filePath := fileMetadata.Path
-
-		pathInArchive := getPathInArchive(filePath, fileMetadata.BackupBasePath)
-
-		if err := addFileToTar(tw, filePath, pathInArchive); err != nil {
-			log.Printf("Error while adding %s to the archive. %s", filePath, err)
+	var failures []error
+	for _, file := range files {
+		if err := add(file.Path, getPathInArchive(file.Path, file.BackupBasePath)); err != nil {
+			failures = append(failures, fmt.Errorf("adding %q: %w", file.Path, err))
 		}
-
 		bar.Increment()
 	}
-
-	bar.Finish()
-}
-
-func writeZip(archiveFile *os.File, filesToBackup []BackupFileMetadata) {
-	zw := zip.NewWriter(archiveFile)
-	defer zw.Close()
-
-	bar := pb.New(len(filesToBackup))
-	bar.SetMaxWidth(100)
-	bar.Start()
-
-	for i := range filesToBackup {
-		fileMetadata := filesToBackup[i]
-		filePath := fileMetadata.Path
-
-		pathInArchive := getPathInArchive(filePath, fileMetadata.BackupBasePath)
-
-		if err := addFileToZip(zw, filePath, pathInArchive); err != nil {
-			log.Printf("Error while adding %s to the archive. %s", filePath, err)
-		}
-
-		bar.Increment()
-	}
-
-	bar.Finish()
+	return errors.Join(failures...)
 }
 
 func addFileToTar(tw *tar.Writer, path string, pathInArchive string) error {
@@ -196,7 +163,7 @@ func addFileToZip(zw *zip.Writer, path string, pathInArchive string) error {
 		// write the header to the zip archiver
 		writer, headerErr := zw.CreateHeader(header)
 		if headerErr != nil {
-			return err
+			return headerErr
 		}
 		// copy the file data to the zip
 		if _, err := io.Copy(writer, file); err != nil {
