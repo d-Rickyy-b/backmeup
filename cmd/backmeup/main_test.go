@@ -1,7 +1,19 @@
 package main
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"errors"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/d-Rickyy-b/backmeup/internal/config"
 )
 
 func TestHandleExcludeFileGlob(t *testing.T) {
@@ -152,5 +164,93 @@ func TestHandleExcludeDoubleWildcardMultipleChildren(t *testing.T) {
 		if !matched {
 			t.Fatalf("Pattern '%s' did not match path '%s'", pattern, path)
 		}
+	}
+}
+
+func TestBackupWhenSourceDisappears(t *testing.T) {
+	for _, format := range []string{"zip", "tar.gz"} {
+		t.Run(format, func(t *testing.T) {
+			src, dest := t.TempDir(), t.TempDir()
+			for _, name := range []string{"a-missing", "z-saved"} {
+				if err := os.WriteFile(filepath.Join(src, name), []byte(name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unit := config.Unit{Name: "sample", Destination: dest, ArchiveType: format}
+			files, err := getFiles(src, unit)
+			if err != nil || len(files) != 2 {
+				t.Fatalf("scan: files=%v err=%v", files, err)
+			}
+			if err := os.Remove(filepath.Join(src, "a-missing")); err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			old := log.Writer()
+			log.SetOutput(&output)
+			t.Cleanup(func() { log.SetOutput(old) })
+			err = writeBackup(files, unit, false)
+			if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "a-missing") {
+				t.Fatalf("expected missing source error, got %v", err)
+			}
+			if strings.Contains(output.String(), "Archive created successfully") {
+				t.Errorf("partial archive reported as successful: %s", output.String())
+			}
+			entries, err := os.ReadDir(dest)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("outputs: %v, err=%v", entries, err)
+			}
+			archive := filepath.Join(dest, entries[0].Name())
+			var name string
+			var contents []byte
+			switch format {
+			case "zip":
+				r, err := zip.OpenReader(archive)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer r.Close()
+				if len(r.File) != 1 {
+					t.Fatalf("archive contains %d files", len(r.File))
+				}
+				f := r.File[0]
+				name = f.Name
+				entry, err := f.Open()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer entry.Close()
+				contents, err = io.ReadAll(entry)
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "tar.gz":
+				f, err := os.Open(archive)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				g, err := gzip.NewReader(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer g.Close()
+				r := tar.NewReader(g)
+				h, err := r.Next()
+				if err != nil {
+					t.Fatal(err)
+				}
+				name = h.Name
+				contents, err = io.ReadAll(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = r.Next(); err != io.EOF {
+					t.Fatalf("expected end of archive: %v", err)
+				}
+			}
+			if filepath.Base(name) != "z-saved" || string(contents) != "z-saved" {
+				t.Fatalf("unexpected backup entry %q with contents %q", name, contents)
+			}
+		})
 	}
 }
