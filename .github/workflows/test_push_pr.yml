@@ -22,4 +22,4 @@ jobs:
       - name: Run tests
         env:
           GOPROXY: "https://proxy.golang.org"
-        run: go test -v ./cmd/backmeup
+        run: go test -v ./...
