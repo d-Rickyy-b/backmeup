@@ -56,14 +56,23 @@ func handleExclude(filePath string, excludePattern string) bool {
 	return matched
 }
 
-// handleExcludes checks if a given file path matches any exclude pattern out of a given list of patterns
-// It returns true if any of the pattern matches, otherwise it returns false
-func handleExcludes(filePath string, excludePatterns []string) bool {
-	// Checks if the path is excluded by any of the given exclude patterns
-	for _, excludePattern := range excludePatterns {
-		matched := handleExclude(filePath, excludePattern)
-
-		if matched {
+// Directory-only patterns apply below each source. Keep the original path
+// for absolute patterns and for filters without a trailing slash.
+func handleExcludes(path, source string, isDir bool, patterns []string) bool {
+	for _, filter := range patterns {
+		pattern, dirOnly := strings.CutSuffix(filter, "/")
+		if dirOnly && (!isDir || path == source) {
+			continue
+		}
+		target := path
+		if dirOnly && source != "" && strings.Contains(pattern, "/") && !filepath.IsAbs(pattern) {
+			rel, err := filepath.Rel(source, path)
+			if err != nil {
+				continue
+			}
+			target = rel
+		}
+		if handleExclude(target, pattern) {
 			return true
 		}
 	}
@@ -91,13 +100,12 @@ func getFiles(sourcePath string, unit config.Unit) ([]archiver.BackupFileMetadat
 				return err
 			}
 
-			isExcluded := handleExcludes(path, unit.Excludes)
-			if isExcluded && !info.IsDir() {
+			if handleExcludes(path, sourcePath, info.IsDir(), unit.Excludes) {
+				if info.IsDir() {
+					return filepath.SkipDir
+				}
 				return nil
-			} else if isExcluded && info.IsDir() {
-				return filepath.SkipDir
 			}
-
 			if info.IsDir() {
 				return nil
 			}
@@ -298,6 +306,42 @@ func runBackup(config config.Config, unitNames []string, dryRun bool) error {
 	return errors.Join(failures...)
 }
 
+// A path can also be excluded because WalkDir skips a parent directory.
+func excludedTestPath(path string, unit config.Unit) bool {
+	isDir := strings.HasSuffix(filepath.ToSlash(path), "/")
+	path = filepath.Clean(path)
+	if info, err := os.Lstat(path); err == nil {
+		isDir = info.IsDir()
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return handleExcludes(path, "", isDir, unit.Excludes)
+	}
+	inSource := false
+	for _, source := range unit.Sources {
+		absSource, err := filepath.Abs(source)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(absSource, absPath)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		inSource = true
+		source = filepath.Clean(source)
+		dir := isDir
+		for !handleExcludes(filepath.Join(source, rel), source, dir, unit.Excludes) {
+			if rel == "." {
+				// This source includes the path, even if another one skips it.
+				return false
+			}
+			rel = filepath.Dir(rel)
+			dir = true
+		}
+	}
+	return inSource || handleExcludes(path, "", isDir, unit.Excludes)
+}
+
 // testExclusion tests if a given path is excluded by the exclusion patterns given in the config file
 func testExclusion(path string, config config.Config, unitNames []string) {
 	onlySpecifiedUnits := len(unitNames) > 0
@@ -315,8 +359,7 @@ func testExclusion(path string, config config.Config, unitNames []string) {
 		}
 
 		testedUnits = append(testedUnits, unit.Name)
-		isExcluded := handleExcludes(path, unit.Excludes)
-		if isExcluded {
+		if excludedTestPath(path, unit) {
 			excludingUnits = append(excludingUnits, unit.Name)
 		}
 	}

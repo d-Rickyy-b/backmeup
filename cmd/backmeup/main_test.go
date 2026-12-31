@@ -50,13 +50,77 @@ func TestHandleExcludeSubDirectory(t *testing.T) {
 		"/home/test/path/file.png",
 	}
 	pattern := "**/test/**"
-	// TODO using 'test/' as pattern should work as well
 
 	for _, path := range paths {
 		matched := handleExclude(path, pattern)
 		if !matched {
 			t.Fatalf("Pattern '%s' did not match path '%s'", pattern, path)
 		}
+	}
+}
+
+func TestDirectoryOnlyExcludes(t *testing.T) {
+	src := t.TempDir()
+	for _, name := range []string{
+		"test/ignore", "nested/test/also/ignore", "nested/cache-1/ignore",
+		"nested/test.txt", "other/test", "other/cache-2", "keep",
+	} {
+		path := filepath.Join(src, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	unit := config.Unit{Excludes: []string{"test/", "cache-*/"}}
+	files, err := getFiles(src, unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"keep", "nested/test.txt", "other/cache-2", "other/test"}
+	if len(files) != len(want) {
+		t.Fatalf("got %v, want only %v", files, want)
+	}
+	for i, name := range want {
+		if files[i].Path != filepath.Join(src, name) {
+			t.Errorf("got %q, want %q", files[i].Path, name)
+		}
+	}
+	for pattern, want := range map[string]int{"*/": 1, "nested/test/": 6, "**/test/": 5} {
+		files, err := getFiles(src, config.Unit{Excludes: []string{pattern}})
+		if err != nil || len(files) != want {
+			t.Errorf("%q: got %v, %v, want %d files", pattern, files, err, want)
+		}
+	}
+}
+
+func TestDirectoryOnlyTestPath(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "outside", "src")
+	dir := filepath.Join(src, "test")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	unit := config.Unit{Sources: []string{src}, Excludes: []string{"test/", "outside/"}}
+
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{dir, true},
+		{filepath.Join(dir, "file.txt"), true},
+		{filepath.Join(src, "other", "test") + "/", true},
+		{filepath.Join(src, "other", "test"), false},
+		{filepath.Join(src, "kept.txt"), false},
+	} {
+		if got := excludedTestPath(tc.path, unit); got != tc.want {
+			t.Errorf("test-path %q: got %t, want %t", tc.path, got, tc.want)
+		}
+	}
+	unit.Sources = append(unit.Sources, dir)
+	if excludedTestPath(filepath.Join(dir, "file.txt"), unit) {
+		t.Error("the second source includes the file")
 	}
 }
 

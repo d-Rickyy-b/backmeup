@@ -121,3 +121,13 @@ The name of your backup is the key at root level. Starting from there you can co
 
 Be careful when using quotes in paths. For most strings you don't even need to use quotes at all. When using double quotes (`"`), you must escape backslashes (`\`) when you want to use them as literal characters (such as in Windows paths). 
 Check [this handy article](https://www.yaml.info/learn/quote.html) for learning more about quotes in yaml.
+
+### Excluding directories
+
+End a pattern with `/` to skip matching directories and their contents while keeping regular files and symlinks with the same name.
+
+- `test/` matches directories named `test` at any depth below each source.
+- `docs/cache/` matches only the `cache` directory directly under the source's `docs` directory.
+- `**/cache-*/` matches directories such as `cache-1` at any depth.
+
+Use forward slashes in patterns, including on Windows. With `--test-path`, add a trailing slash to indicate a directory that does not yet exist.
