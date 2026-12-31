@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Support directory-only exclude patterns such as `test/` in backups and `--test-path` ([#1](https://github.com/d-Rickyy-b/backmeup/issues/1)).
 ### Changed
 ### Fixed
 - Report an incomplete backup and exit with a nonzero status when a listed source file disappears. Other readable files are still archived.
